@@ -1,0 +1,35 @@
+services:
+  sdk2-bridge:
+    build:
+      context: ../..
+      dockerfile: docker/sdk2-bridge/Dockerfile
+      args:
+        UNITREE_SDK2_REF: ${UNITREE_SDK2_REF:-main}
+    image: hpom-sdk2-bridge:latest
+    network_mode: host
+    cap_add:
+      - SYS_NICE
+      - IPC_LOCK
+    ulimits:
+      rtprio: 95
+      memlock: -1
+    environment:
+      HPOM_RT_PRIORITY: ${HPOM_RT_PRIORITY:-80}
+      HPOM_USE_CHRT: ${HPOM_USE_CHRT:-1}
+    command:
+      - --network-interface
+      - ${HPOM_NETWORK_INTERFACE:?set HPOM_NETWORK_INTERFACE, for example enp3s0}
+      - --policy-host
+      - ${HPOM_POLICY_HOST:-host.docker.internal}
+      - --state-port
+      - ${HPOM_STATE_PORT:-46000}
+      - --command-port
+      - ${HPOM_COMMAND_PORT:-46001}
+      - --robot
+      - ${HPOM_ROBOT:-g1}
+      - --profile
+      - ${HPOM_PROFILE:-auto}
+      - --write-rate-hz
+      - ${HPOM_WRITE_RATE_HZ:-500}
+      - --watchdog-ms
+      - ${HPOM_WATCHDOG_MS:-20}

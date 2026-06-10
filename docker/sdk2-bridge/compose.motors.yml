@@ -1,0 +1,18 @@
+services:
+  sdk2-bridge:
+    command:
+      - --network-interface
+      - ${HPOM_NETWORK_INTERFACE:?set HPOM_NETWORK_INTERFACE, for example enp3s0}
+      - --policy-host
+      - ${HPOM_POLICY_HOST:-host.docker.internal}
+      - --state-port
+      - ${HPOM_STATE_PORT:-46000}
+      - --command-port
+      - ${HPOM_COMMAND_PORT:-46001}
+      - --robot
+      - ${HPOM_ROBOT:-g1}
+      - --write-rate-hz
+      - ${HPOM_WRITE_RATE_HZ:-500}
+      - --watchdog-ms
+      - ${HPOM_WATCHDOG_MS:-20}
+      - --enable-motors

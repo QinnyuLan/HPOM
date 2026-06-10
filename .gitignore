@@ -1,0 +1,35 @@
+# macOS / editor noise
+.DS_Store
+*.swp
+*.swo
+
+# Local Python environment and caches
+/.venv/
+/.cache/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# C/C++ build products
+/build/
+/build-*/
+/cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.a
+*.dylib
+*.so
+*.o
+
+# Local runtime configuration and logs
+config/hpom.env
+*.log
+
+# Generated model artifacts
+*.mlpackage/
+
+# Large reference-only source. Runtime assets live under assets/.
+/3rdparty/
