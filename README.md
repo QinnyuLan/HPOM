@@ -13,13 +13,34 @@ Current status:
 
 ## Quick Start
 
+Install the Mac build dependencies:
+
+```bash
+brew install cmake onnxruntime uv
+```
+
+Create the Python environment with `uv`:
+
 ```bash
 cd HPOM
 ./scripts/setup_python.sh
 source .venv/bin/activate
+```
+
+`scripts/setup_python.sh` runs `uv sync` against `pyproject.toml` and `uv.lock`, creating `.venv` with the default MuJoCo simulation dependencies. Optional Python tooling can be added with extras:
+
+```bash
+HPOM_UV_EXTRAS="onnx torch mlx dev" ./scripts/setup_python.sh
+```
+
+Configure the Mac runtime environment and build the C++ tools:
+
+```bash
 source ./scripts/source_macos_env.sh
 ./scripts/build_mac.sh
 ```
+
+`scripts/source_macos_env.sh` sets `HPOM_ROOT`, `HPOM_BUILD_DIR`, and auto-detects Homebrew ONNX Runtime at `/opt/homebrew/opt/onnxruntime` or `/usr/local/opt/onnxruntime`. Set `ONNXRUNTIME_ROOT` before sourcing it if ONNX Runtime is installed elsewhere.
 
 Run G1 sim2sim with viewer:
 
