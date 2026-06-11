@@ -14,7 +14,8 @@ Usage: ./scripts/run_g1_sim2sim.sh [options]
   --xml PATH               Local G1 MJCF/XML path
   --model PATH             Local ONNX policy path
   --profile NAME           Deploy profile [unitree_mjlab_g1_velocity_v0]
-  --rate-hz HZ             State / command rate [500]
+  --rate-hz HZ             State / command bridge rate [500]
+  --physics-rate-hz HZ     MuJoCo physics step rate [500]
   --policy-rate-hz HZ      Policy inference rate [profile default]
   --cmd-vx VALUE           Base velocity command x [0.0]
   --cmd-vy VALUE           Base velocity command y [0.0]
@@ -22,6 +23,8 @@ Usage: ./scripts/run_g1_sim2sim.sh [options]
   --duration-s VALUE       Sim duration; 0 means forever [0]
   --viewer                 Enable MuJoCo viewer
   --model-order native|policy
+  --imu-source auto|sensor|freejoint
+  --joint-state-source auto|sensor|qpos
   --no-free-base           Do not pass --free-base to MuJoCo
   --sim-arg VALUE          Append one raw argument to hpom-mujoco-sim
   --help                   Show this message
@@ -53,12 +56,15 @@ XML_PATH="${HPOM_G1_XML:-}"
 MODEL_PATH="${HPOM_G1_POLICY_ONNX:-${DEFAULT_POLICY_ONNX}}"
 PROFILE_NAME="${HPOM_G1_PROFILE:-${DEFAULT_PROFILE}}"
 RATE_HZ="${HPOM_RATE_HZ:-500}"
+PHYSICS_RATE_HZ="${HPOM_PHYSICS_RATE_HZ:-500}"
 POLICY_RATE_HZ="${HPOM_POLICY_RATE_HZ:-}"
 CMD_VX="${HPOM_CMD_VX:-0.0}"
 CMD_VY="${HPOM_CMD_VY:-0.0}"
 CMD_WZ="${HPOM_CMD_WZ:-0.0}"
 DURATION_S="${HPOM_DURATION_S:-0}"
 MODEL_ORDER="${HPOM_MODEL_ORDER:-native}"
+IMU_SOURCE="${HPOM_IMU_SOURCE:-sensor}"
+JOINT_STATE_SOURCE="${HPOM_JOINT_STATE_SOURCE:-qpos}"
 FREE_BASE=1
 VIEWER=0
 EXTRA_SIM_ARGS=()
@@ -79,6 +85,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --rate-hz)
       RATE_HZ="$2"
+      shift 2
+      ;;
+    --physics-rate-hz)
+      PHYSICS_RATE_HZ="$2"
       shift 2
       ;;
     --policy-rate-hz)
@@ -107,6 +117,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --model-order)
       MODEL_ORDER="$2"
+      shift 2
+      ;;
+    --imu-source)
+      IMU_SOURCE="$2"
+      shift 2
+      ;;
+    --joint-state-source)
+      JOINT_STATE_SOURCE="$2"
       shift 2
       ;;
     --no-free-base)
@@ -176,8 +194,11 @@ SIM_ARGS=(
   --robot g1
   --profile "${PROFILE_NAME}"
   --rate-hz "${RATE_HZ}"
+  --physics-rate-hz "${PHYSICS_RATE_HZ}"
   --duration-s "${DURATION_S}"
   --model-order "${MODEL_ORDER}"
+  --imu-source "${IMU_SOURCE}"
+  --joint-state-source "${JOINT_STATE_SOURCE}"
 )
 if [[ "${FREE_BASE}" == "1" ]]; then
   SIM_ARGS+=(--free-base)

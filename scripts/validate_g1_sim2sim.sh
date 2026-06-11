@@ -7,6 +7,7 @@ LOG_DIR="${HPOM_VALIDATE_LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/hpom-g1-sim2sim.X
 
 DURATION_S="${HPOM_VALIDATE_DURATION_S:-5}"
 RATE_HZ="${HPOM_VALIDATE_RATE_HZ:-500}"
+PHYSICS_RATE_HZ="${HPOM_VALIDATE_PHYSICS_RATE_HZ:-500}"
 MIN_COMMAND_FRAMES="${HPOM_MIN_COMMAND_FRAMES:-1000}"
 CMD_VX="${HPOM_CMD_VX:-0.0}"
 CMD_VY="${HPOM_CMD_VY:-0.0}"
@@ -66,10 +67,12 @@ done
 "${ROOT}/scripts/run_g1_sim2sim.sh" \
   --duration-s "${DURATION_S}" \
   --rate-hz "${RATE_HZ}" \
+  --physics-rate-hz "${PHYSICS_RATE_HZ}" \
   --cmd-vx "${CMD_VX}" \
   --cmd-vy "${CMD_VY}" \
   --cmd-wz "${CMD_WZ}" \
   "${SIM_ARG_FLAGS[@]}" \
+  "$@" \
   2>&1 | tee "${SIM_LOG}"
 
 if ! grep -q 'sim_summary status=PASS' "${SIM_LOG}"; then

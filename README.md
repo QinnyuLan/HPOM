@@ -56,6 +56,115 @@ Run with a forward velocity command:
 
 macOS requires MuJoCo viewer processes to run through `mjpython`; `scripts/run_mujoco_sim.sh` switches automatically when `--viewer` is present.
 
+## SONIC G1 Sim2sim
+
+SONIC uses the same HPOM UDP interface as the regular G1 policy: C++ `hpom-live` runs the ONNX decoder/encoder, and Python MuJoCo receives `PolicyCommandFrame` while sending `RobotStateFrame`.
+
+Download the SONIC ONNX assets:
+
+```bash
+./scripts/download_sonic_assets.sh
+```
+
+Manual drop location:
+
+```text
+assets/policies/nvidia/gear_sonic/release/model_decoder.onnx
+assets/policies/nvidia/gear_sonic/release/model_encoder.onnx
+```
+
+Run SONIC G1 tracking in MuJoCo:
+
+```bash
+./scripts/run_sonic_g1_sim2sim.sh --viewer --reference-mode g1
+```
+
+To track an exported G1 motion directory, pass a folder containing `joint_pos.csv` and optionally `joint_vel.csv`:
+
+```bash
+./scripts/run_sonic_g1_sim2sim.sh --viewer --reference-mode g1 --reference /path/to/motion_dir
+```
+
+Other reference interfaces are wired through the same runtime:
+
+```bash
+./scripts/run_sonic_g1_sim2sim.sh --viewer --reference-mode teleop
+./scripts/run_sonic_g1_sim2sim.sh --viewer --reference-mode smpl
+```
+
+Headless SONIC validation:
+
+```bash
+./scripts/validate_sonic_g1_sim2sim.sh
+```
+
+Latency checks and CoreML tuning:
+
+```bash
+./build/hpom-bench-model \
+  --model assets/policies/nvidia/gear_sonic/release/model_decoder.onnx \
+  --robot g1
+
+./build/hpom-bench-model \
+  --model assets/policies/nvidia/gear_sonic/release/model_encoder.onnx \
+  --robot g1
+```
+
+The default SONIC path uses ONNX Runtime + CoreML EP with static-shape CoreML subgraphs and fixed C++ tensor buffers. CoreML cache is intentionally off by default because stale or concurrently-written cache directories can make startup fail; enable it explicitly only for startup-time experiments:
+
+```bash
+./scripts/run_sonic_g1_sim2sim.sh \
+  --viewer \
+  --reference-mode g1 \
+  --coreml-cache-dir .cache/hpom/coreml
+```
+
+Useful tuning switches: `--coreml-compute-units ane`, `--coreml-no-static-shapes`, `--coreml-mlprogram`, and `--sonic-encoder-cpu`.
+
+## SONIC Reference Tracking
+
+G1 reference mode runs directly from CSV motion folders. A few sample motions are vendored under:
+
+```text
+assets/references/sonic/g1/
+```
+
+Run the bundled G1 examples:
+
+```bash
+./scripts/run_sonic_g1_reference.sh --viewer
+./scripts/run_sonic_g1_reference.sh --viewer --reference-dir assets/references/sonic/g1/squat_001__A359
+./scripts/run_sonic_g1_reference.sh --viewer --reference-dir assets/references/sonic/g1/macarena_001__A545
+```
+
+Download and convert NVIDIA GEAR-SONIC Hugging Face `sample_data`:
+
+```bash
+./scripts/download_sonic_sample_data.sh
+```
+
+This creates:
+
+```text
+assets/references/sonic/g1/walk_forward_amateur_001__A001/
+assets/references/sonic/smpl/walk_forward_amateur_001__A001/
+```
+
+Run those samples:
+
+```bash
+./scripts/run_sonic_g1_reference.sh --viewer --reference-dir assets/references/sonic/g1/walk_forward_amateur_001__A001
+./scripts/run_sonic_smpl_reference.sh --viewer --reference-dir assets/references/sonic/smpl/walk_forward_amateur_001__A001
+```
+
+For custom G1 motion folders, pass a directory containing at least `joint_pos.csv`; `joint_vel.csv`, `body_pos.csv`, and `body_quat.csv` are optional but improve tracking.
+
+SMPL mode is wired through the same runtime and currently reads a local motion directory with `smpl_joints.csv` or `smpl_joint.csv`, plus optional `smpl_anchor.csv`, `joint_pos.csv`, `joint_vel.csv`, and `body_quat.csv`:
+
+```bash
+./scripts/run_sonic_smpl_reference.sh --viewer --reference-dir assets/references/sonic/smpl/walk_forward_amateur_001__A001
+```
+
 ## Headless Validation
 
 Use this before trusting a viewer run:

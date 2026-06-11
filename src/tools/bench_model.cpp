@@ -18,6 +18,12 @@ struct Options {
   int iterations = 1000;
   bool prefer_coreml = true;
   bool force_cpu = false;
+  bool coreml_require_static_shapes = true;
+  bool coreml_enable_on_subgraphs = false;
+  bool coreml_create_mlprogram = false;
+  bool coreml_use_model_cache = false;
+  std::string coreml_compute_units;
+  std::string coreml_cache_dir;
 };
 
 std::string require_value(int* index, int argc, char** argv) {
@@ -36,7 +42,13 @@ void usage(const char* argv0) {
       << "  --warmup N\n"
       << "  --iterations N\n"
       << "  --cpu\n"
-      << "  --no-coreml\n";
+      << "  --no-coreml\n"
+      << "  --coreml-compute-units VALUE  default|cpu|cpu-gpu|ane\n"
+      << "  --coreml-cache-dir PATH      Enable persistent CoreML cache\n"
+      << "  --coreml-no-cache\n"
+      << "  --coreml-no-static-shapes\n"
+      << "  --coreml-enable-subgraphs\n"
+      << "  --coreml-mlprogram\n";
 }
 
 Options parse_options(int argc, char** argv) {
@@ -63,6 +75,19 @@ Options parse_options(int argc, char** argv) {
       options.prefer_coreml = false;
     } else if (arg == "--no-coreml") {
       options.prefer_coreml = false;
+    } else if (arg == "--coreml-compute-units") {
+      options.coreml_compute_units = require_value(&i, argc, argv);
+    } else if (arg == "--coreml-cache-dir") {
+      options.coreml_cache_dir = require_value(&i, argc, argv);
+      options.coreml_use_model_cache = true;
+    } else if (arg == "--coreml-no-cache") {
+      options.coreml_use_model_cache = false;
+    } else if (arg == "--coreml-no-static-shapes") {
+      options.coreml_require_static_shapes = false;
+    } else if (arg == "--coreml-enable-subgraphs") {
+      options.coreml_enable_on_subgraphs = true;
+    } else if (arg == "--coreml-mlprogram") {
+      options.coreml_create_mlprogram = true;
     } else {
       throw std::invalid_argument("unknown option: " + arg);
     }
@@ -90,6 +115,12 @@ int main(int argc, char** argv) {
     config.joint_count = options.joint_count;
     config.prefer_coreml = options.prefer_coreml;
     config.force_cpu = options.force_cpu;
+    config.coreml_require_static_shapes = options.coreml_require_static_shapes;
+    config.coreml_enable_on_subgraphs = options.coreml_enable_on_subgraphs;
+    config.coreml_create_mlprogram = options.coreml_create_mlprogram;
+    config.coreml_use_model_cache = options.coreml_use_model_cache;
+    config.coreml_compute_units = options.coreml_compute_units;
+    config.coreml_cache_dir = options.coreml_cache_dir;
 
     auto engine = hpom::create_policy_engine(config);
     std::vector<float> observation(std::max<std::size_t>(engine->input_size(), options.joint_count), 0.0F);

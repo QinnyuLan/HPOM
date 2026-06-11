@@ -5,6 +5,7 @@ description = "Humanoid Policy On Mac simulation and tooling"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  "joblib>=1.4",
   "mujoco>=3.2.0",
   "numpy>=1.26",
 ]
@@ -26,6 +27,7 @@ dev = [
 [project.scripts]
 hpom-mujoco-sim = "hpom.sim.mujoco_sim:main"
 hpom-accel-probe = "hpom.tools.accel_probe:main"
+hpom-convert-sonic-sample = "hpom.tools.convert_sonic_sample:main"
 hpom-torch-onnx-compare = "hpom.tools.torch_onnx_compare:main"
 
 [build-system]

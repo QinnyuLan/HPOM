@@ -36,6 +36,33 @@ std::vector<float> filled(std::size_t count, float value) {
   return std::vector<float>(count, value);
 }
 
+std::vector<float> remap_native_to_policy(const std::vector<float>& native_values,
+                                          const std::vector<int>& policy_to_native) {
+  std::vector<float> policy_values(policy_to_native.size(), 0.0F);
+  for (std::size_t policy_index = 0; policy_index < policy_to_native.size(); ++policy_index) {
+    const int native_index = policy_to_native[policy_index];
+    if (native_index < 0 || static_cast<std::size_t>(native_index) >= native_values.size()) {
+      throw std::invalid_argument("native-to-policy remap contains an out-of-range index");
+    }
+    policy_values[policy_index] = native_values[static_cast<std::size_t>(native_index)];
+  }
+  return policy_values;
+}
+
+std::vector<int> g1_isaaclab_to_mujoco_map_impl() {
+  return {
+      0, 3, 6, 9, 13, 17, 1, 4, 7, 10, 14, 18, 2, 5, 8,
+      11, 15, 19, 21, 23, 25, 27, 12, 16, 20, 22, 24, 26, 28,
+  };
+}
+
+std::vector<int> g1_mujoco_to_isaaclab_map_impl() {
+  return {
+      0, 6, 12, 1, 7, 13, 2, 8, 14, 3, 9, 15, 22, 4, 10,
+      16, 23, 5, 11, 17, 24, 18, 25, 19, 26, 20, 27, 21, 28,
+  };
+}
+
 DeployProfile make_identity_profile(RobotType robot_type, std::size_t joint_count) {
   DeployProfile profile;
   profile.name = "identity";
@@ -144,6 +171,111 @@ DeployProfile make_unitree_mjlab_g1_velocity_profile() {
   return profile;
 }
 
+DeployProfile make_sonic_g1_release_profile() {
+  constexpr float kPi = 3.1415926535F;
+  constexpr float kNaturalFreq = 10.0F * 2.0F * kPi;
+  constexpr float kDampingRatio = 2.0F;
+  constexpr float kArmature5020 = 0.003609725F;
+  constexpr float kArmature7520_14 = 0.010177520F;
+  constexpr float kArmature7520_22 = 0.025101925F;
+  constexpr float kArmature4010 = 0.00425F;
+  constexpr float kStiffness5020 = kArmature5020 * kNaturalFreq * kNaturalFreq;
+  constexpr float kStiffness7520_14 = kArmature7520_14 * kNaturalFreq * kNaturalFreq;
+  constexpr float kStiffness7520_22 = kArmature7520_22 * kNaturalFreq * kNaturalFreq;
+  constexpr float kStiffness4010 = kArmature4010 * kNaturalFreq * kNaturalFreq;
+  constexpr float kDamping5020 = 2.0F * kDampingRatio * kArmature5020 * kNaturalFreq;
+  constexpr float kDamping7520_14 = 2.0F * kDampingRatio * kArmature7520_14 * kNaturalFreq;
+  constexpr float kDamping7520_22 = 2.0F * kDampingRatio * kArmature7520_22 * kNaturalFreq;
+  constexpr float kDamping4010 = 2.0F * kDampingRatio * kArmature4010 * kNaturalFreq;
+  constexpr float kEffort5020 = 25.0F;
+  constexpr float kEffort7520_14 = 88.0F;
+  constexpr float kEffort7520_22 = 139.0F;
+  constexpr float kEffort4010 = 5.0F;
+
+  DeployProfile profile;
+  profile.name = "sonic_g1_release_v0";
+  profile.robot_type = RobotType::kG1;
+  profile.joint_count = 29;
+  profile.policy_step_dt = 0.02;
+  profile.joint_ids_map = g1_mujoco_to_isaaclab_map_impl();
+  profile.inverse_joint_ids_map = make_inverse_map(profile.joint_ids_map, profile.joint_count);
+  const std::vector<float> native_default_joint_pos = {
+      -0.312F, 0.0F, 0.0F, 0.669F, -0.363F, 0.0F,
+      -0.312F, 0.0F, 0.0F, 0.669F, -0.363F, 0.0F,
+      0.0F, 0.0F, 0.0F,
+      0.2F, 0.2F, 0.0F, 0.6F, 0.0F, 0.0F, 0.0F,
+      0.2F, -0.2F, 0.0F, 0.6F, 0.0F, 0.0F, 0.0F,
+  };
+  const std::vector<float> native_stiffness = {
+      kStiffness7520_22, kStiffness7520_22, kStiffness7520_14, kStiffness7520_22,
+      2.0F * kStiffness5020, 2.0F * kStiffness5020,
+      kStiffness7520_22, kStiffness7520_22, kStiffness7520_14, kStiffness7520_22,
+      2.0F * kStiffness5020, 2.0F * kStiffness5020,
+      kStiffness7520_14, 2.0F * kStiffness5020, 2.0F * kStiffness5020,
+      kStiffness5020, kStiffness5020, kStiffness5020, kStiffness5020, kStiffness5020,
+      kStiffness4010, kStiffness4010,
+      kStiffness5020, kStiffness5020, kStiffness5020, kStiffness5020, kStiffness5020,
+      kStiffness4010, kStiffness4010,
+  };
+  const std::vector<float> native_damping = {
+      kDamping7520_22, kDamping7520_22, kDamping7520_14, kDamping7520_22,
+      2.0F * kDamping5020, 2.0F * kDamping5020,
+      kDamping7520_22, kDamping7520_22, kDamping7520_14, kDamping7520_22,
+      2.0F * kDamping5020, 2.0F * kDamping5020,
+      kDamping7520_14, 2.0F * kDamping5020, 2.0F * kDamping5020,
+      kDamping5020, kDamping5020, kDamping5020, kDamping5020, kDamping5020,
+      kDamping4010, kDamping4010,
+      kDamping5020, kDamping5020, kDamping5020, kDamping5020, kDamping5020,
+      kDamping4010, kDamping4010,
+  };
+  const std::vector<float> native_action_scale = {
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort7520_14 / kStiffness7520_14,
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort7520_14 / kStiffness7520_14,
+      0.25F * kEffort7520_22 / kStiffness7520_22,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort7520_14 / kStiffness7520_14,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort4010 / kStiffness4010,
+      0.25F * kEffort4010 / kStiffness4010,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort5020 / kStiffness5020,
+      0.25F * kEffort4010 / kStiffness4010,
+      0.25F * kEffort4010 / kStiffness4010,
+  };
+  profile.default_joint_pos = remap_native_to_policy(native_default_joint_pos, profile.joint_ids_map);
+  profile.stiffness = remap_native_to_policy(native_stiffness, profile.joint_ids_map);
+  profile.damping = remap_native_to_policy(native_damping, profile.joint_ids_map);
+  profile.action_scale = remap_native_to_policy(native_action_scale, profile.joint_ids_map);
+  profile.action_offset = profile.default_joint_pos;
+  profile.base_ang_vel_scale = {1.0F, 1.0F, 1.0F};
+  profile.projected_gravity_scale = {1.0F, 1.0F, 1.0F};
+  profile.velocity_commands_scale = {};
+  profile.gait_phase_scale = {};
+  profile.gait_phase_period = 0.0;
+  profile.joint_pos_rel_scale = filled(profile.joint_count, 1.0F);
+  profile.joint_vel_rel_scale = filled(profile.joint_count, 1.0F);
+  profile.last_action_scale = filled(profile.joint_count, 1.0F);
+  profile.history_length = 10;
+  return profile;
+}
+
 bool matches_alias(std::string_view name, std::string_view canonical) {
   return name == canonical || name == "auto" || name.empty();
 }
@@ -165,6 +297,10 @@ std::array<float, 3> rotate_vector_by_quaternion(float w, float x, float y, floa
 }
 
 }  // namespace
+
+std::vector<int> g1_isaaclab_to_mujoco_map() { return g1_isaaclab_to_mujoco_map_impl(); }
+
+std::vector<int> g1_mujoco_to_isaaclab_map() { return g1_mujoco_to_isaaclab_map_impl(); }
 
 const char* default_deploy_profile_name(RobotType robot_type, std::size_t joint_count) {
   if (robot_type == RobotType::kG1 && joint_count == 29) {
@@ -198,6 +334,15 @@ DeployProfile load_deploy_profile(std::string_view name, RobotType robot_type, s
       throw std::invalid_argument("unitree_mjlab_g1_velocity_v0 requires robot g1 with 29 joints");
     }
     return make_unitree_mjlab_g1_velocity_profile();
+  }
+  if (canonical == "sonic_g1_release_v0" ||
+      canonical == "sonic-g1-release-v0" ||
+      canonical == "gear_sonic_g1_release_v0" ||
+      canonical == "gear-sonic-g1-release-v0") {
+    if (robot_type != RobotType::kG1 || joint_count != 29) {
+      throw std::invalid_argument("sonic_g1_release_v0 requires robot g1 with 29 joints");
+    }
+    return make_sonic_g1_release_profile();
   }
   throw std::invalid_argument("unknown deploy profile: " + std::string(name));
 }

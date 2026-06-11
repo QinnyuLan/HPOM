@@ -1,0 +1,5 @@
+name: walk_forward_amateur_001__A001
+source: nvidia/GEAR-SONIC sample_data/smpl_filtered
+fps: 50
+frames: 2002
+smpl_joints: 24x3 flattened per frame

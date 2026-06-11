@@ -1,0 +1,9 @@
+name: walk_forward_amateur_001__A001
+source: nvidia/GEAR-SONIC sample_data/robot_filtered
+fps: 50
+source_fps: 30
+target_fps: 50
+frames: 2002
+source_joint_order: mujoco_motion_lib
+joint_order: isaaclab_policy
+root_quat_order: wxyz

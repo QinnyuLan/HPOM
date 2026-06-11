@@ -80,16 +80,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--policy-host", default="127.0.0.1")
     parser.add_argument("--state-port", type=int, default=wire.DEFAULT_STATE_PORT)
     parser.add_argument("--command-port", type=int, default=wire.DEFAULT_COMMAND_PORT)
-    parser.add_argument("--rate-hz", type=float, default=500.0)
+    parser.add_argument("--rate-hz", type=float, default=500.0, help="UDP bridge/control loop rate")
+    parser.add_argument("--physics-rate-hz", type=float, help="MuJoCo physics step rate; defaults to --rate-hz")
     parser.add_argument("--model-order", choices=["native", "policy"], default="native")
     parser.add_argument("--watchdog-ms", type=float, default=20.0)
     parser.add_argument("--duration-s", type=float, default=0.0, help="0 means run forever")
     parser.add_argument("--viewer", action="store_true")
+    parser.add_argument("--viewer-rate-hz", type=float, default=60.0)
     parser.add_argument("--keep-model-timestep", action="store_true")
     parser.add_argument("--qpos-offset", type=int, default=0)
     parser.add_argument("--qvel-offset", type=int, default=0)
     parser.add_argument("--actuator-offset", type=int, default=0)
     parser.add_argument("--free-base", action="store_true", help="Alias for qpos=7, qvel=6")
+    parser.add_argument("--root-z", type=float, help="Override initial free-base root height")
+    parser.add_argument("--imu-source", choices=["auto", "sensor", "freejoint"], default="auto")
+    parser.add_argument("--joint-state-source", choices=["auto", "sensor", "qpos"], default="auto")
     parser.add_argument("--safe-kd", type=float, default=1.0)
     parser.add_argument("--max-tau", type=float, default=150.0)
     parser.add_argument("--print-rate-hz", type=float, default=1.0)
@@ -127,8 +132,22 @@ class MujocoHpomSim:
         else:
             self.model = mujoco.MjModel.from_xml_string(placeholder_xml(args.robot, self.joint_count))
         self.data = mujoco.MjData(self.model)
+        physics_rate_hz = args.physics_rate_hz or args.rate_hz
+        if physics_rate_hz <= 0.0:
+            raise ValueError("physics rate must be positive")
+
+        if args.imu_source in ("auto", "sensor"):
+            self.imu_quat_slice = self.sensor_slice(("imu_quat",), 4)
+            self.imu_gyro_slice = self.sensor_slice(
+                ("imu_gyro", "imu-angular-velocity", "imu-pelvis-angular-velocity"),
+                3,
+            )
+        else:
+            self.imu_quat_slice = None
+            self.imu_gyro_slice = None
         if not args.keep_model_timestep:
-            self.model.opt.timestep = 1.0 / args.rate_hz
+            self.model.opt.timestep = 1.0 / physics_rate_hz
+        self.physics_period_ns = int(self.model.opt.timestep * 1_000_000_000)
 
         self.control_count = min(
             self.joint_count,
@@ -140,12 +159,31 @@ class MujocoHpomSim:
             raise ValueError("model does not expose enough qpos/qvel/actuator dimensions")
         if self.control_count < self.joint_count:
             raise ValueError("model does not expose enough controlled joints for the selected deploy profile")
+
+        self.joint_pos_slices: list[slice] | None = None
+        self.joint_vel_slices: list[slice] | None = None
+        self.joint_tau_slices: list[slice] | None = None
+        if args.joint_state_source in ("auto", "sensor"):
+            self.joint_pos_slices = self.actuator_sensor_slices("_pos")
+            self.joint_vel_slices = self.actuator_sensor_slices("_vel")
+            self.joint_tau_slices = self.actuator_sensor_slices("_torque")
+            if args.joint_state_source == "sensor" and (
+                self.joint_pos_slices is None or self.joint_vel_slices is None
+            ):
+                raise ValueError("joint-state-source=sensor requires per-actuator jointpos and jointvel sensors")
+        if args.joint_state_source == "qpos":
+            self.joint_pos_slices = None
+            self.joint_vel_slices = None
+            self.joint_tau_slices = None
+
         if not args.no_init_default_pose:
             q0_policy = np.asarray(self.profile.default_joint_pos[: self.joint_count], dtype=np.float64)
             q0_model = self.policy_to_model(q0_policy)
             lo = args.qpos_offset
             hi = lo + self.control_count
             self.data.qpos[lo:hi] = q0_model[: self.control_count]
+            if args.root_z is not None and args.free_base and self.model.nq >= 7:
+                self.data.qpos[2] = args.root_z
             self.mujoco.mj_forward(self.model, self.data)
 
         self.state_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -184,23 +222,38 @@ class MujocoHpomSim:
         period_ns = int(1_000_000_000 / self.args.rate_hz)
         stop_ns = None if self.args.duration_s <= 0 else monotonic_ns() + int(self.args.duration_s * 1e9)
         next_ns = monotonic_ns()
+        next_physics_ns = next_ns
         print_period_ns = int(1_000_000_000 / self.args.print_rate_hz) if self.args.print_rate_hz > 0 else 0
         next_print_ns = monotonic_ns() + print_period_ns if print_period_ns > 0 else 0
+        viewer_period_ns = int(1_000_000_000 / self.args.viewer_rate_hz) if self.args.viewer_rate_hz > 0 else 0
+        next_viewer_ns = monotonic_ns() + viewer_period_ns if viewer_period_ns > 0 else 0
+        max_physics_steps_per_tick = max(1, int(math.ceil((1.0 / self.model.opt.timestep) / self.args.rate_hz)) + 2)
         print(
             f"hpom-mujoco-sim robot={wire.robot_type_name(self.robot_type)} "
             f"joints={self.joint_count} controlled={self.control_count} "
             f"profile={self.profile.name} model_order={self.args.model_order} "
+            f"bridge_rate_hz={self.args.rate_hz:g} physics_dt={self.model.opt.timestep:g} "
             f"state={self.state_addr[0]}:{self.state_addr[1]} command=:{self.args.command_port}"
         )
 
         while stop_ns is None or monotonic_ns() < stop_ns:
             self.recv_commands()
             self.apply_control()
-            self.mujoco.mj_step(self.model, self.data)
+            now_for_physics = monotonic_ns()
+            physics_steps = 0
+            while now_for_physics >= next_physics_ns:
+                self.mujoco.mj_step(self.model, self.data)
+                physics_steps += 1
+                next_physics_ns += self.physics_period_ns
+                if physics_steps >= max_physics_steps_per_tick:
+                    next_physics_ns = now_for_physics + self.physics_period_ns
+                    break
             self.update_metrics()
             self.send_state()
-            if viewer is not None:
+            if viewer is not None and (viewer_period_ns == 0 or monotonic_ns() >= next_viewer_ns):
                 viewer.sync()
+                if viewer_period_ns > 0:
+                    next_viewer_ns = monotonic_ns() + viewer_period_ns
 
             now = monotonic_ns()
             if print_period_ns > 0 and now >= next_print_ns:
@@ -327,14 +380,25 @@ class MujocoHpomSim:
             self.command_frames += 1
 
     def joint_q_model(self) -> np.ndarray:
+        if self.joint_pos_slices is not None:
+            return self.read_sensor_slices(self.joint_pos_slices)
         lo = self.args.qpos_offset
         hi = lo + self.control_count
         return self.data.qpos[lo:hi]
 
     def joint_dq_model(self) -> np.ndarray:
+        if self.joint_vel_slices is not None:
+            return self.read_sensor_slices(self.joint_vel_slices)
         lo = self.args.qvel_offset
         hi = lo + self.control_count
         return self.data.qvel[lo:hi]
+
+    def joint_tau_model(self) -> np.ndarray:
+        if self.joint_tau_slices is not None:
+            return self.read_sensor_slices(self.joint_tau_slices)
+        ctrl_lo = self.args.actuator_offset
+        ctrl_hi = ctrl_lo + self.control_count
+        return self.data.ctrl[ctrl_lo:ctrl_hi]
 
     def model_to_policy(self, values: np.ndarray) -> np.ndarray:
         values = np.asarray(values, dtype=np.float64)
@@ -355,6 +419,37 @@ class MujocoHpomSim:
             if native_idx < model.shape[0] and policy_idx < values.shape[0]:
                 model[native_idx] = values[policy_idx]
         return model
+
+    def sensor_slice(self, names: tuple[str, ...], expected_dim: int) -> slice | None:
+        for name in names:
+            sensor_id = self.mujoco.mj_name2id(self.model, self.mujoco.mjtObj.mjOBJ_SENSOR, name)
+            if sensor_id < 0:
+                continue
+            dim = int(self.model.sensor_dim[sensor_id])
+            if dim < expected_dim:
+                continue
+            adr = int(self.model.sensor_adr[sensor_id])
+            return slice(adr, adr + expected_dim)
+        return None
+
+    def actuator_sensor_slices(self, suffix: str) -> list[slice] | None:
+        slices: list[slice] = []
+        for actuator_index in range(self.args.actuator_offset, self.args.actuator_offset + self.control_count):
+            actuator_name = self.mujoco.mj_id2name(
+                self.model,
+                self.mujoco.mjtObj.mjOBJ_ACTUATOR,
+                actuator_index,
+            )
+            if not actuator_name:
+                return None
+            sensor = self.sensor_slice((f"{actuator_name}{suffix}",), 1)
+            if sensor is None:
+                return None
+            slices.append(sensor)
+        return slices
+
+    def read_sensor_slices(self, slices: list[slice]) -> np.ndarray:
+        return np.asarray([self.data.sensordata[s][0] for s in slices], dtype=np.float64)
 
     def apply_control(self) -> None:
         q_policy = self.model_to_policy(self.joint_q_model())
@@ -393,15 +488,18 @@ class MujocoHpomSim:
         dq_policy = self.model_to_policy(self.joint_dq_model())
         q[: self.joint_count] = q_policy
         dq[: self.joint_count] = dq_policy
-        ctrl_lo = self.args.actuator_offset
-        ctrl_hi = ctrl_lo + self.control_count
-        tau_policy = self.model_to_policy(self.data.ctrl[ctrl_lo:ctrl_hi])
+        tau_policy = self.model_to_policy(self.joint_tau_model())
         tau_est[: self.joint_count] = tau_policy
 
         quaternion = [1.0, 0.0, 0.0, 0.0]
         gyroscope = [0.0, 0.0, 0.0]
-        if self.args.free_base and self.model.nq >= 7 and self.model.nv >= 6:
+        if self.imu_quat_slice is not None:
+            quaternion = [float(v) for v in self.data.sensordata[self.imu_quat_slice]]
+        elif self.args.free_base and self.model.nq >= 7:
             quaternion = [float(v) for v in self.data.qpos[3:7]]
+        if self.imu_gyro_slice is not None:
+            gyroscope = [float(v) for v in self.data.sensordata[self.imu_gyro_slice]]
+        elif self.args.free_base and self.model.nv >= 6:
             gyroscope = [float(v) for v in self.data.qvel[3:6]]
         rpy = list(quat_to_rpy_wxyz(np.asarray(quaternion, dtype=np.float64)))
 

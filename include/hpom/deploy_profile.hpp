@@ -40,6 +40,9 @@ struct DeployProfile {
   std::size_t history_length = 1;
 };
 
+std::vector<int> g1_isaaclab_to_mujoco_map();
+std::vector<int> g1_mujoco_to_isaaclab_map();
+
 DeployProfile load_deploy_profile(std::string_view name, RobotType robot_type, std::size_t joint_count);
 const char* default_deploy_profile_name(RobotType robot_type, std::size_t joint_count);
 std::array<float, 3> projected_gravity_from_quaternion(const float quaternion[4]);

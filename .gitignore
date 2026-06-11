@@ -30,6 +30,10 @@ config/hpom.env
 
 # Generated model artifacts
 *.mlpackage/
+/assets/policies/nvidia/gear_sonic/release/model_decoder.onnx
+/assets/policies/nvidia/gear_sonic/release/model_encoder.onnx
+/assets/policies/nvidia/gear_sonic/release/planner_sonic.onnx
+/assets/policies/nvidia/gear_sonic/release/sonic_release/
 
 # Large reference-only source. Runtime assets live under assets/.
 /3rdparty/

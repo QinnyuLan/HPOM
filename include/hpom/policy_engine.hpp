@@ -18,8 +18,15 @@ enum class ActionMode {
 
 struct PolicyEngineConfig {
   std::string model_path;
+  std::string engine_name = "hpom";
   bool prefer_coreml = true;
   bool force_cpu = false;
+  bool coreml_require_static_shapes = true;
+  bool coreml_enable_on_subgraphs = false;
+  bool coreml_create_mlprogram = false;
+  bool coreml_use_model_cache = false;
+  std::string coreml_compute_units;
+  std::string coreml_cache_dir;
   RobotType robot_type = RobotType::kG1;
   std::size_t joint_count = 29;
 };

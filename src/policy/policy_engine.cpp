@@ -1,8 +1,13 @@
 #include "hpom/policy_engine.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
 
 #if defined(HPOM_HAS_ONNXRUNTIME)
 #include <onnxruntime_cxx_api.h>
@@ -37,6 +42,114 @@ void normalize_shape(std::vector<int64_t>* shape) {
     }
   }
 }
+
+#if defined(__APPLE__) && defined(HPOM_HAS_COREML_FACTORY)
+std::string env_string(const char* name) {
+  const char* value = std::getenv(name);
+  return value == nullptr ? std::string{} : std::string(value);
+}
+
+std::string normalize_coreml_compute_units(std::string value) {
+  if (value.empty()) {
+    return {};
+  }
+  std::replace(value.begin(), value.end(), '-', '_');
+  std::transform(value.begin(), value.end(), value.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (value == "all" || value == "default") {
+    return {};
+  }
+  if (value == "cpu" || value == "cpuonly" || value == "cpu_only" ||
+      value == "mlcomputeunitscpuonly") {
+    return "CPUOnly";
+  }
+  if (value == "cpuandgpu" || value == "cpu_and_gpu" || value == "cpu_gpu" ||
+      value == "mlcomputeunitscpuandgpu") {
+    return "CPUAndGPU";
+  }
+  if (value == "ane" || value == "neuralengine" || value == "neural_engine" ||
+      value == "cpuandneuralengine" || value == "cpu_and_neural_engine" ||
+      value == "cpu_neural_engine" ||
+      value == "mlcomputeunitscpuandneuralengine") {
+    return "CPUAndNeuralEngine";
+  }
+  return value;
+}
+
+std::filesystem::path default_coreml_cache_dir() {
+  const std::string from_env = env_string("HPOM_COREML_CACHE_DIR");
+  if (!from_env.empty()) {
+    return from_env;
+  }
+  return std::filesystem::current_path() / ".cache" / "hpom" / "coreml";
+}
+
+bool enable_coreml_with_provider_options(Ort::SessionOptions* session_options,
+                                         const PolicyEngineConfig& config) {
+  std::unordered_map<std::string, std::string> options;
+  const std::string compute_units = normalize_coreml_compute_units(config.coreml_compute_units);
+  if (!compute_units.empty()) {
+    options.emplace(kCoremlProviderOption_MLComputeUnits, compute_units);
+  }
+  if (config.coreml_require_static_shapes) {
+    options.emplace(kCoremlProviderOption_RequireStaticInputShapes, "1");
+  }
+  if (config.coreml_enable_on_subgraphs) {
+    options.emplace(kCoremlProviderOption_EnableOnSubgraphs, "1");
+  }
+  if (config.coreml_create_mlprogram) {
+    options.emplace(kCoremlProviderOption_ModelFormat, "MLProgram");
+  }
+  if (config.coreml_use_model_cache) {
+    const std::filesystem::path cache_dir =
+        config.coreml_cache_dir.empty() ? default_coreml_cache_dir()
+                                        : std::filesystem::path(config.coreml_cache_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(cache_dir, ec);
+    if (!ec) {
+      options.emplace(kCoremlProviderOption_ModelCacheDirectory, cache_dir.string());
+    }
+  }
+
+  try {
+    session_options->AppendExecutionProvider("CoreML", options);
+    return true;
+  } catch (const Ort::Exception& e) {
+    std::cerr << "warning: failed to enable CoreML EP with provider options: "
+              << e.what() << "; trying flags API\n";
+    return false;
+  }
+}
+
+bool enable_coreml_with_flags(Ort::SessionOptions* session_options,
+                              const PolicyEngineConfig& config) {
+  uint32_t coreml_flags = 0;
+  if (config.coreml_require_static_shapes) {
+    coreml_flags |= COREML_FLAG_ONLY_ALLOW_STATIC_INPUT_SHAPES;
+  }
+  if (config.coreml_enable_on_subgraphs) {
+    coreml_flags |= COREML_FLAG_ENABLE_ON_SUBGRAPH;
+  }
+  if (config.coreml_create_mlprogram) {
+    coreml_flags |= COREML_FLAG_CREATE_MLPROGRAM;
+  }
+  const std::string compute_units = normalize_coreml_compute_units(config.coreml_compute_units);
+  if (compute_units == "CPUOnly") {
+    coreml_flags |= COREML_FLAG_USE_CPU_ONLY;
+  } else if (compute_units == "CPUAndGPU") {
+    coreml_flags |= COREML_FLAG_USE_CPU_AND_GPU;
+  } else if (compute_units == "CPUAndNeuralEngine") {
+    coreml_flags |= COREML_FLAG_ONLY_ENABLE_DEVICE_WITH_ANE;
+  }
+
+  const OrtStatus* status = OrtSessionOptionsAppendExecutionProvider_CoreML(*session_options, coreml_flags);
+  if (status != nullptr) {
+    std::cerr << "warning: failed to enable CoreML EP; falling back to CPU EP\n";
+    return false;
+  }
+  return true;
+}
+#endif
 #endif
 
 class ZeroActionPolicyEngine final : public PolicyEngine {
@@ -63,19 +176,21 @@ class OnnxPolicyEngine final : public PolicyEngine {
  public:
   explicit OnnxPolicyEngine(PolicyEngineConfig config)
       : config_(std::move(config)),
-        env_(ORT_LOGGING_LEVEL_WARNING, "hpom"),
+        env_(ORT_LOGGING_LEVEL_WARNING, config_.engine_name.empty() ? "hpom" : config_.engine_name.c_str()),
         memory_info_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)) {
+    if (!std::filesystem::is_regular_file(config_.model_path)) {
+      throw std::runtime_error("ONNX model not found: " + config_.model_path);
+    }
     session_options_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     session_options_.SetIntraOpNumThreads(1);
     session_options_.SetInterOpNumThreads(1);
+    session_options_.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    session_options_.SetLogSeverityLevel(2);
 
 #if defined(__APPLE__) && defined(HPOM_HAS_COREML_FACTORY)
     if (config_.prefer_coreml && !config_.force_cpu) {
-      const uint32_t coreml_flags = 0;
-      const OrtStatus* status = OrtSessionOptionsAppendExecutionProvider_CoreML(session_options_, coreml_flags);
-      if (status != nullptr) {
-        std::cerr << "warning: failed to enable CoreML EP; falling back to CPU EP\n";
-      } else {
+      if (enable_coreml_with_provider_options(&session_options_, config_) ||
+          enable_coreml_with_flags(&session_options_, config_)) {
         backend_name_ = "onnxruntime-coreml";
       }
     }
@@ -107,6 +222,12 @@ class OnnxPolicyEngine final : public PolicyEngine {
     if (input_buffer_.empty() || output_buffer_.empty()) {
       throw std::runtime_error("ONNX model has empty input or output tensor");
     }
+    input_tensor_ = Ort::Value::CreateTensor<float>(memory_info_, input_buffer_.data(),
+                                                   input_buffer_.size(), input_shape_.data(),
+                                                   input_shape_.size());
+    output_tensor_ = Ort::Value::CreateTensor<float>(memory_info_, output_buffer_.data(),
+                                                    output_buffer_.size(), output_shape_.data(),
+                                                    output_shape_.size());
   }
 
   bool available() const override { return true; }
@@ -115,15 +236,17 @@ class OnnxPolicyEngine final : public PolicyEngine {
   std::size_t output_size() const override { return output_buffer_.size(); }
 
   bool infer(const std::vector<float>& observation, std::vector<float>* action) override {
-    std::fill(input_buffer_.begin(), input_buffer_.end(), 0.0F);
     const std::size_t count = std::min(input_buffer_.size(), observation.size());
+    if (count < input_buffer_.size()) {
+      std::fill(input_buffer_.begin(), input_buffer_.end(), 0.0F);
+    }
     std::copy_n(observation.begin(), count, input_buffer_.begin());
-    auto input = Ort::Value::CreateTensor<float>(memory_info_, input_buffer_.data(), input_buffer_.size(),
-                                                input_shape_.data(), input_shape_.size());
-    auto output = Ort::Value::CreateTensor<float>(memory_info_, output_buffer_.data(), output_buffer_.size(),
-                                                 output_shape_.data(), output_shape_.size());
-    session_->Run(run_options_, input_names_.data(), &input, 1, output_names_.data(), &output, 1);
-    action->assign(output_buffer_.begin(), output_buffer_.end());
+    session_->Run(run_options_, input_names_.data(), &input_tensor_, 1,
+                  output_names_.data(), &output_tensor_, 1);
+    if (action->size() != output_buffer_.size()) {
+      action->resize(output_buffer_.size());
+    }
+    std::copy(output_buffer_.begin(), output_buffer_.end(), action->begin());
     return true;
   }
 
@@ -143,6 +266,8 @@ class OnnxPolicyEngine final : public PolicyEngine {
   std::vector<int64_t> output_shape_;
   std::vector<float> input_buffer_;
   std::vector<float> output_buffer_;
+  Ort::Value input_tensor_{nullptr};
+  Ort::Value output_tensor_{nullptr};
 };
 #endif
 
